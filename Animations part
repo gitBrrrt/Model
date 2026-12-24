@@ -42,7 +42,7 @@ end
 -- ==================== КОНСТАНТЫ ====================
 local BALL_DISTANCE = 46
 local BALL_HEIGHT = 36
-local BALL_SPIN = 2
+local BALL_SPIN = 20   -- [FIX] было 2 — быстрее вращение
 local LONG_RATIO = 3
 local SHORT_WIDTH = 1.5
 local PULL_TIME = 0.5
@@ -676,15 +676,14 @@ do
     distanceBox.FocusLost:Connect(applyDistance)
     speedBox.FocusLost:Connect(applySpeed)
 
-    -- [FIX] − (свернуть в квадрат с названием "Model") / X (удалить)
+    -- ==================== − (свернуть 120×32 "Model") / X ====================
     local collapsed = false
     local expandedSize = UDim2.new(0, 170, 0, 170)
-    local collapsedSize = UDim2.new(0, 90, 0, 40)
+    local collapsedSize = UDim2.new(0, 120, 0, 32)
 
     local function setCollapsed(state)
         collapsed = state
 
-        -- Скрываем/показываем все элементы window кроме кнопок − / X и title
         for _, child in ipairs(window:GetChildren()) do
             if child ~= hideGuiBtn and child ~= deleteGuiBtn and child ~= title then
                 if child:IsA("GuiObject") then
@@ -697,18 +696,16 @@ do
 
         if state then
             window.Size = collapsedSize
-            hideGuiBtn.Position = UDim2.new(0, 2, 0, 2)
-            deleteGuiBtn.Position = UDim2.new(0, 22, 0, 2)
-            -- title в квадрате — "Model"
-            title.Size = UDim2.new(0, 42, 0, 22)
-            title.Position = UDim2.new(0, 46, 0, 9)
+            hideGuiBtn.Position = UDim2.new(0, 2, 0, 5)
+            deleteGuiBtn.Position = UDim2.new(0, 24, 0, 5)
+            title.Size = UDim2.new(0, 60, 0, 22)
+            title.Position = UDim2.new(0, 50, 0, 5)
             title.Text = "Model"
             title.TextSize = 12
         else
             window.Size = expandedSize
             hideGuiBtn.Position = UDim2.new(1, -54, 0, 3)
             deleteGuiBtn.Position = UDim2.new(1, -28, 0, 3)
-            -- title обратно
             title.Size = UDim2.new(1, -70, 0, 22)
             title.Position = UDim2.new(0, 5, 0, 4)
             title.Text = "Anims Model Bring"
