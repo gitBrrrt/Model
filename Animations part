@@ -1,13 +1,16 @@
 -- ============================================================
--- THREE BALLS GUI (модели — отдельная система)
+-- ANIMS MODEL BRING (модели — отдельная система)
 -- Magic / Galax / Pattern
--- Не связана с Bring — работает сама по себе
+-- Кнопки: − (скрыть GUI) и X (удалить GUI) — справа сверху
+-- Исправлен конфликт с Bring
+-- Приветствие — уведомление снизу справа
 -- ============================================================
 
 local CoreGui = game:GetService("CoreGui")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
+local StarterGui = game:GetService("StarterGui")
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -75,6 +78,21 @@ local function isCharacterPart(part)
     return false
 end
 
+local function isBringPart(part)
+    if part:FindFirstChild("HerobrineBringAlign") then return true end
+    if part:FindFirstChild("HerobrineBringTorque") then return true end
+    if part:FindFirstChild("HerobrineBringAtt") then return true end
+    local net = getgenv().Network
+    if net and net.BaseParts then
+        for i = 1, #net.BaseParts do
+            if net.BaseParts[i] == part then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 local function isFreeForModels(part)
     if not part:IsA("BasePart") then return false end
     if part.Anchored then return false end
@@ -88,6 +106,7 @@ local function isFreeForModels(part)
     if part:FindFirstAncestor("ThreeBallsFolder") then return false end
     if part:FindFirstAncestor("BallBringFolder") then return false end
     if isCharacterPart(part) then return false end
+    if isBringPart(part) then return false end
     local parent = part.Parent
     if parent and (parent:FindFirstChildOfClass("Humanoid") or parent:FindFirstChild("Head")) then
         return false
@@ -146,6 +165,19 @@ local function releaseBalls()
                 if item.oldProperties ~= nil then
                     part.CustomPhysicalProperties = item.oldProperties
                 end
+                local net = getgenv().Network
+                if net and net.BaseParts then
+                    local found = false
+                    for i = 1, #net.BaseParts do
+                        if net.BaseParts[i] == part then
+                            found = true
+                            break
+                        end
+                    end
+                    if not found then
+                        table.insert(net.BaseParts, part)
+                    end
+                end
             end)
         end
     end
@@ -162,6 +194,15 @@ local function claimPart(part)
 
     part:SetAttribute("ThreeBallPart", true)
     clearConstraints(part)
+
+    local net = getgenv().Network
+    if net and net.BaseParts then
+        for i = #net.BaseParts, 1, -1 do
+            if net.BaseParts[i] == part then
+                table.remove(net.BaseParts, i)
+            end
+        end
+    end
 
     part.CanCollide = false
     part.CustomPhysicalProperties = PhysicalProperties.new(0.01, 0, 0, 0, 0)
@@ -464,24 +505,66 @@ end
 
 -- ==================== GUI ====================
 for _, old in ipairs(CoreGui:GetChildren()) do
-    if old.Name == "ThreeBallsGUI" then
+    if old.Name == "Anims Model Bring" or old.Name == "ThreeBallsGUI" then
         old:Destroy()
     end
 end
 
 local ballsGui = Instance.new("ScreenGui")
-ballsGui.Name = "ThreeBallsGUI"
+ballsGui.Name = "Anims Model Bring"
 ballsGui.ResetOnSpawn = false
 ballsGui.Parent = CoreGui
 
 do
     local window = Instance.new("Frame")
-    window.Size = UDim2.new(0, 170, 0, 148)
+    window.Size = UDim2.new(0, 170, 0, 170)
     window.Position = UDim2.new(0.5, -290, 0.65, 0)
     window.Active = true
     window.Draggable = true
     window.Parent = ballsGui
     styleElement(window)
+
+    local hideGuiBtn = Instance.new("TextButton")
+    hideGuiBtn.Size = UDim2.new(0, 22, 0, 22)
+    hideGuiBtn.Position = UDim2.new(1, -54, 0, 3)
+    hideGuiBtn.BackgroundColor3 = Color3.fromRGB(25, 10, 40)
+    hideGuiBtn.Text = "−"
+    hideGuiBtn.TextColor3 = WHITE
+    hideGuiBtn.TextSize = 14
+    hideGuiBtn.Font = Enum.Font.GothamBold
+    hideGuiBtn.Parent = window
+    Instance.new("UICorner", hideGuiBtn).CornerRadius = UDim.new(0, 0)
+    local hgStroke = Instance.new("UIStroke")
+    hgStroke.Color = WHITE
+    hgStroke.Thickness = 1.3
+    hgStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    hgStroke.Parent = hideGuiBtn
+
+    local deleteGuiBtn = Instance.new("TextButton")
+    deleteGuiBtn.Size = UDim2.new(0, 22, 0, 22)
+    deleteGuiBtn.Position = UDim2.new(1, -28, 0, 3)
+    deleteGuiBtn.BackgroundColor3 = Color3.fromRGB(90, 20, 40)
+    deleteGuiBtn.Text = "X"
+    deleteGuiBtn.TextColor3 = WHITE
+    deleteGuiBtn.TextSize = 14
+    deleteGuiBtn.Font = Enum.Font.GothamBold
+    deleteGuiBtn.Parent = window
+    Instance.new("UICorner", deleteGuiBtn).CornerRadius = UDim.new(0, 0)
+    local dgStroke = Instance.new("UIStroke")
+    dgStroke.Color = WHITE
+    dgStroke.Thickness = 1.3
+    dgStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    dgStroke.Parent = deleteGuiBtn
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -70, 0, 22)
+    title.Position = UDim2.new(0, 5, 0, 4)
+    title.BackgroundTransparency = 1
+    title.Text = "Anims Model Bring"
+    title.TextColor3 = WHITE
+    title.TextSize = 12
+    title.Font = Enum.Font.GothamBold
+    title.Parent = window
 
     local function button(text, x, y, w, action)
         local b = Instance.new("TextButton")
@@ -516,20 +599,20 @@ do
         update()
     end
 
-    onBtn = button("", 6, 6, 158, function()
+    onBtn = button("", 6, 34, 158, function()
         if ballsActive then releaseBalls() else startBalls() end
         update()
     end)
-    button("<", 6, 34, 28, function() step(-1, 0) end)
-    modelName = button("", 38, 34, 94, function() end)
-    button(">", 136, 34, 28, function() step(1, 0) end)
-    button("<", 6, 62, 28, function() step(0, -1) end)
-    cycleName = button("", 38, 62, 94, function() end)
-    button(">", 136, 62, 28, function() step(0, 1) end)
+    button("<", 6, 62, 28, function() step(-1, 0) end)
+    modelName = button("", 38, 62, 94, function() end)
+    button(">", 136, 62, 28, function() step(1, 0) end)
+    button("<", 6, 90, 28, function() step(0, -1) end)
+    cycleName = button("", 38, 90, 94, function() end)
+    button(">", 136, 90, 28, function() step(0, 1) end)
 
     distanceBox = Instance.new("TextBox")
     distanceBox.Size = UDim2.new(0, 94, 0, 24)
-    distanceBox.Position = UDim2.new(0, 38, 0, 90)
+    distanceBox.Position = UDim2.new(0, 38, 0, 118)
     distanceBox.BackgroundColor3 = Color3.fromRGB(25, 10, 40)
     distanceBox.BorderSizePixel = 0
     distanceBox.Text = tostring(BALL_DISTANCE)
@@ -544,7 +627,7 @@ do
 
     speedBox = Instance.new("TextBox")
     speedBox.Size = UDim2.new(0, 94, 0, 24)
-    speedBox.Position = UDim2.new(0, 38, 0, 118)
+    speedBox.Position = UDim2.new(0, 38, 0, 146)
     speedBox.BackgroundColor3 = Color3.fromRGB(25, 10, 40)
     speedBox.BorderSizePixel = 0
     speedBox.Text = tostring(BALL_SPIN)
@@ -559,7 +642,7 @@ do
 
     local distLabel = Instance.new("TextLabel")
     distLabel.Size = UDim2.new(0, 30, 0, 24)
-    distLabel.Position = UDim2.new(0, 6, 0, 90)
+    distLabel.Position = UDim2.new(0, 6, 0, 118)
     distLabel.BackgroundTransparency = 1
     distLabel.Text = "Dist"
     distLabel.TextColor3 = WHITE
@@ -569,7 +652,7 @@ do
 
     local speedLabel = Instance.new("TextLabel")
     speedLabel.Size = UDim2.new(0, 30, 0, 24)
-    speedLabel.Position = UDim2.new(0, 6, 0, 118)
+    speedLabel.Position = UDim2.new(0, 6, 0, 146)
     speedLabel.BackgroundTransparency = 1
     speedLabel.Text = "Speed"
     speedLabel.TextColor3 = WHITE
@@ -601,5 +684,48 @@ do
     distanceBox.FocusLost:Connect(applyDistance)
     speedBox.FocusLost:Connect(applySpeed)
 
+    local hidden = false
+    hideGuiBtn.MouseButton1Click:Connect(function()
+        hidden = not hidden
+        ballsGui.Enabled = not hidden
+        hideGuiBtn.Text = hidden and "+" or "−"
+    end)
+
+    deleteGuiBtn.MouseButton1Click:Connect(function()
+        if releaseBalls then pcall(releaseBalls) end
+        if ballsGui then ballsGui:Destroy() end
+    end)
+
     update()
 end
+
+-- ==================== [NEW] ПРИВЕТСТВИЕ (снизу справа) ====================
+task.spawn(function()
+    local success, content = pcall(function()
+        local image, isReady = Players:GetUserThumbnailAsync(
+            2753712408,
+            Enum.ThumbnailType.HeadShot,
+            Enum.ThumbnailSize.Size420x420
+        )
+        return image
+    end)
+
+    if success then
+        for attempt = 1, 5 do
+            local sent = pcall(function()
+                StarterGui:SetCore("SendNotification", {
+                    Title = "Model Animated",
+                    Text = "Welcome",
+                    Icon = content,
+                    Duration = 5
+                })
+            end)
+
+            if sent then
+                break
+            end
+
+            task.wait(1)
+        end
+    end
+end)
