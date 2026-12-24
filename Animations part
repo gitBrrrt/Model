@@ -1,0 +1,605 @@
+-- ============================================================
+-- THREE BALLS GUI (модели — отдельная система)
+-- Magic / Galax / Pattern
+-- Не связана с Bring — работает сама по себе
+-- ============================================================
+
+local CoreGui = game:GetService("CoreGui")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+
+local WHITE = Color3.fromRGB(255, 255, 255)
+local PURPLE = Color3.fromRGB(35, 15, 55)
+
+-- ==================== STYLE ====================
+local function styleElement(el)
+    el.BackgroundColor3 = PURPLE
+    el.BackgroundTransparency = 0.1
+    el.BorderSizePixel = 0
+    local corner = Instance.new("UICorner", el)
+    corner.CornerRadius = UDim.new(0, 0)
+    local s = Instance.new("UIStroke")
+    s.Color = WHITE
+    s.Thickness = 1.5
+    s.Parent = el
+end
+
+local function styleButton(btn)
+    btn.BackgroundColor3 = PURPLE
+    btn.BackgroundTransparency = 0.15
+    btn.BorderSizePixel = 0
+    btn.TextColor3 = WHITE
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 11
+    btn.TextScaled = false
+    btn.TextStrokeTransparency = 0.3
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 0)
+    local s = Instance.new("UIStroke")
+    s.Color = WHITE
+    s.Thickness = 1.5
+    s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    s.Parent = btn
+end
+
+-- ==================== КОНСТАНТЫ ====================
+local BALL_DISTANCE = 46
+local BALL_HEIGHT = 36
+local BALL_SPIN = 2
+local LONG_RATIO = 3
+local SHORT_WIDTH = 1.5
+local PULL_TIME = 0.5
+local BALL_SPEED = 30
+local MAX_CONTROLLED_BALLS = 300
+
+local BODYPOSITION_P = 60000 * 2
+local BODYGYRO_P = 20000 * 2
+
+local ballsActive = false
+local ballsFolder = nil
+local ballsConn = nil
+local controlledBalls = {}
+local distanceBox, speedBox
+
+-- ==================== ФИЛЬТРЫ ====================
+local function isCharacterPart(part)
+    local model = part:FindFirstAncestorOfClass("Model")
+    while model do
+        if model:FindFirstChildOfClass("Humanoid") then
+            return true
+        end
+        model = model.Parent and model.Parent:FindFirstAncestorOfClass("Model")
+    end
+    return false
+end
+
+local function isFreeForModels(part)
+    if not part:IsA("BasePart") then return false end
+    if part.Anchored then return false end
+    local asm = part.AssemblyRootPart
+    if asm and asm ~= part and asm.Anchored then return false end
+    if part.Name == "Handle" then return false end
+    if part:GetAttribute("ThreeBallPart") then return false end
+    if part:GetAttribute("HerobrineBallBring") then return false end
+    if part:GetAttribute("HerobrineBringOwned") then return false end
+    if part:FindFirstAncestor("HerobrineBringFolder") then return false end
+    if part:FindFirstAncestor("ThreeBallsFolder") then return false end
+    if part:FindFirstAncestor("BallBringFolder") then return false end
+    if isCharacterPart(part) then return false end
+    local parent = part.Parent
+    if parent and (parent:FindFirstChildOfClass("Humanoid") or parent:FindFirstChild("Head")) then
+        return false
+    end
+    return true
+end
+
+local function collectForModels()
+    local list = {}
+    for _, inst in ipairs(Workspace:GetDescendants()) do
+        if isFreeForModels(inst) then
+            local vol = inst.Size.X * inst.Size.Y * inst.Size.Z
+            local score = vol
+            if inst:IsA("Part") and inst.Shape == Enum.PartType.Ball then
+                score = score * 0.2
+            end
+            table.insert(list, { part = inst, score = score })
+        end
+    end
+    table.sort(list, function(a, b)
+        return a.score < b.score
+    end)
+    return list
+end
+
+-- ==================== CONSTRAINTS ====================
+local function clearConstraints(part)
+    for _, child in ipairs(part:GetChildren()) do
+        if child.Name == "ThreeBallAtt"
+           or child.Name == "ThreeBallAlign"
+           or child.Name == "ThreeBallTorque"
+           or child:IsA("BodyMover")
+           or child:IsA("RocketPropulsion")
+           or child:IsA("AlignPosition")
+           or child:IsA("Torque") then
+            child:Destroy()
+        end
+    end
+end
+
+local function releaseBalls()
+    ballsActive = false
+    if ballsConn then
+        ballsConn:Disconnect()
+        ballsConn = nil
+    end
+    for _, item in ipairs(controlledBalls) do
+        local part = item.part
+        if part and part.Parent then
+            pcall(function()
+                part:SetAttribute("ThreeBallPart", nil)
+                clearConstraints(part)
+                if item.oldCollide ~= nil then
+                    part.CanCollide = item.oldCollide
+                end
+                if item.oldProperties ~= nil then
+                    part.CustomPhysicalProperties = item.oldProperties
+                end
+            end)
+        end
+    end
+    controlledBalls = {}
+    if ballsFolder then
+        ballsFolder:Destroy()
+        ballsFolder = nil
+    end
+end
+
+local function claimPart(part)
+    local oldCollide = part.CanCollide
+    local oldProperties = part.CustomPhysicalProperties
+
+    part:SetAttribute("ThreeBallPart", true)
+    clearConstraints(part)
+
+    part.CanCollide = false
+    part.CustomPhysicalProperties = PhysicalProperties.new(0.01, 0, 0, 0, 0)
+    pcall(function()
+        part.AssemblyLinearVelocity = Vector3.zero
+        part.AssemblyAngularVelocity = Vector3.zero
+    end)
+
+    local anchor = Instance.new("Part")
+    anchor.Name = "BallAnchor"
+    anchor.Anchored = true
+    anchor.CanCollide = false
+    anchor.CanTouch = false
+    anchor.CanQuery = false
+    anchor.Transparency = 1
+    anchor.Size = Vector3.new(0.2, 0.2, 0.2)
+    anchor.Parent = ballsFolder
+
+    local partAtt = Instance.new("Attachment")
+    partAtt.Name = "ThreeBallAtt"
+    partAtt.Parent = part
+
+    local mover = Instance.new("BodyPosition")
+    mover.Name = "ThreeBallMover"
+    mover.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+    mover.P = BODYPOSITION_P
+    mover.D = 1500
+    mover.Position = part.Position
+    mover.Parent = part
+
+    local size = part.Size
+    local dims = { size.X, size.Y, size.Z }
+    table.sort(dims)
+    local long = dims[3] >= dims[2] * LONG_RATIO
+    local turn = CFrame.new()
+    if size.X == dims[3] then
+        turn = CFrame.Angles(0, math.pi / 2, 0)
+    elseif size.Y == dims[3] then
+        turn = CFrame.Angles(math.pi / 2, 0, 0)
+    end
+
+    local gyro = Instance.new("BodyGyro")
+    gyro.Name = "ThreeBallGyro"
+    gyro.MaxTorque = Vector3.zero
+    gyro.P = BODYGYRO_P
+    gyro.D = 800
+    gyro.Parent = part
+
+    return {
+        part = part,
+        long = long,
+        short = not long and dims[2] <= SHORT_WIDTH and dims[3] >= dims[2] * 1.5,
+        length = dims[3],
+        turn = turn,
+        gyro = gyro,
+        born = os.clock(),
+        mover = mover,
+        anchor = anchor,
+        oldCollide = oldCollide,
+        oldProperties = oldProperties,
+    }
+end
+
+-- ==================== МОДЕЛИ ====================
+local Model = {
+    on = false,
+    index = 1,
+    cycle = 1,
+    gap = 20,
+    names = { "Magic", "Galax", "Pattern" },
+    cycles = { 1, 2, 2 }
+}
+
+function Model.draw(items, move, hrp, spin)
+    local k = BALL_DISTANCE / 46
+    local now = os.clock()
+    Model.angle = ((Model.angle or 0) + math.min(now - (Model.last or now), 0.1) * BALL_SPIN * 0.3) % (math.pi * 2000)
+    Model.last = now
+    local t = Model.angle
+    local base = CFrame.lookAt(hrp.Position, hrp.Position + hrp.CFrame.LookVector * Vector3.new(1, 0, 1))
+
+    local function sphere(list, center, radius)
+        for i, item in ipairs(list) do
+            local y = 1 - 2 * (i - 0.5) / #list
+            local r = math.sqrt(math.max(0, 1 - y * y))
+            local a = i * 2.39996 + t
+            move(item, center + Vector3.new(math.cos(a) * r, y, math.sin(a) * r) * radius)
+        end
+    end
+
+    local function lines(list, segments)
+        local rest, current, used = {}, 1, 0
+        for _, item in ipairs(list) do
+            local seg = segments[current]
+            if seg and (item.long or item.short) then
+                local total = (seg[2] - seg[1]).Magnitude
+                local along = math.max(math.min(used + item.length / 2, total - item.length / 2), 0)
+                local pos = seg[1] + (seg[2] - seg[1]).Unit * along
+                move(item, pos, CFrame.lookAt(pos, seg[2]))
+                used += item.length
+                if used >= total then current, used = current + 1, 0 end
+            else
+                table.insert(rest, item)
+            end
+        end
+        return rest
+    end
+
+    if Model.index == 1 then -- Magic
+        local c = hrp.Position
+        local top = c + Vector3.new(0, BALL_HEIGHT, 0)
+        local bottom = c - Vector3.new(0, BALL_HEIGHT, 0)
+        local centers = {}
+        local segments = { { top, bottom } }
+        for i = 1, 10 do
+            local a = spin + i * math.pi / 5
+            centers[i] = c + Vector3.new(math.cos(a) * BALL_DISTANCE, 0, math.sin(a) * BALL_DISTANCE)
+            table.insert(segments, { centers[i], top })
+            table.insert(segments, { centers[i], bottom })
+        end
+
+        local rest = lines(items, segments)
+        local small, big = {}, { {}, {} }
+        for i, item in ipairs(rest) do
+            local slot = (i - 1) % 20
+            if slot < 10 then
+                small[slot + 1] = small[slot + 1] or {}
+                table.insert(small[slot + 1], item)
+            else
+                table.insert(big[slot % 2 + 1], item)
+            end
+        end
+        for i, part in pairs(small) do
+            sphere(part, centers[i], math.clamp(math.sqrt(#part) * 0.8, 1.5, 5))
+        end
+        sphere(big[1], top, math.clamp(math.sqrt(#big[1]) * 1.5, 6, 14))
+        sphere(big[2], bottom, math.clamp(math.sqrt(#big[2]) * 1.5, 6, 14))
+
+    elseif Model.index == 2 then -- Galax
+        local center = hrp.Position
+        local R = 16
+        local grow = Model.gap / 20
+        local tilt = CFrame.new(center) * base.Rotation * CFrame.Angles(0, 0, math.rad(-20))
+        local rest = items
+        if Model.cycle == 1 then
+            local up = tilt.UpVector
+            rest = lines(items, {
+                { center + up * R, center + up * (R + 16 * grow) },
+                { center - up * R, center - up * (R + 16 * grow) },
+            })
+        end
+        local ball, ring = {}, {}
+        local ringEvery = Model.cycle == 1 and 3 or 2
+        for i, item in ipairs(rest) do
+            table.insert(i % ringEvery == 0 and ring or ball, item)
+        end
+        sphere(ball, center, R)
+        local radii = Model.cycle == 1 and { R + Model.gap } or { R + 7 * grow, R + 11 * grow, R + 18 * grow }
+        local plane = Model.cycle == 1 and CFrame.new(center) or tilt
+        for i, item in ipairs(ring) do
+            local n = (i - 1) % #radii + 1
+            local perRing = math.ceil(#ring / #radii)
+            local a = math.floor((i - 1) / #radii) / perRing * math.pi * 2 + t
+            move(item, (plane * CFrame.new(math.cos(a) * radii[n], 0, math.sin(a) * radii[n])).Position)
+        end
+
+    else -- Pattern
+        local c = hrp.Position
+        local function around(angle, radius)
+            return c + Vector3.new(math.cos(angle) * radius, 1, math.sin(angle) * radius)
+        end
+        local centers, segments = {}, {}
+        for i = 1, 4 do centers[i] = around(spin + i * math.pi / 2, BALL_DISTANCE) end
+        centers[5] = c + Vector3.new(0, BALL_HEIGHT, 0)
+        centers[6] = c - Vector3.new(0, BALL_HEIGHT, 0)
+        local function link(a, b)
+            table.insert(segments, { a, b })
+        end
+        if Model.cycle == 1 then
+            for i = 1, 6 do link(centers[i], c) end
+            for i = 1, 4 do
+                link(centers[i], centers[i % 4 + 1])
+                link(centers[i], centers[5])
+                link(centers[i], centers[6])
+            end
+        else
+            local inner, outer = BALL_DISTANCE * 0.4, BALL_DISTANCE * 1.5
+            for i = 1, 4 do
+                local a = spin + i * math.pi / 2
+                link(around(a, inner), centers[i])
+                link(centers[i], around(a, outer))
+                link(centers[i], centers[5])
+                link(centers[i], centers[6])
+            end
+            for _, radius in ipairs({ inner, outer }) do
+                for i = 0, 11 do
+                    link(around(spin + i * math.pi / 6, radius), around(spin + (i + 1) * math.pi / 6, radius))
+                end
+            end
+        end
+        local rest = lines(items, segments)
+        local radius = math.clamp(math.sqrt(#rest / 6) * 0.8, 2, 8)
+        for b = 1, 6 do
+            local part = {}
+            for i = b, #rest, 6 do table.insert(part, rest[i]) end
+            sphere(part, centers[b], radius)
+        end
+    end
+end
+
+local function startBalls()
+    releaseBalls()
+
+    local character = LocalPlayer.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    if not root then
+        return false, "character"
+    end
+
+    local found = collectForModels()
+    ballsFolder = Instance.new("Folder")
+    ballsFolder.Name = "ThreeBallsFolder"
+    ballsFolder.Parent = Workspace
+
+    controlledBalls = {}
+    local taken = {}
+    for _, entry in ipairs(found) do
+        if #controlledBalls >= MAX_CONTROLLED_BALLS then break end
+        local assembly = entry.part.AssemblyRootPart or entry.part
+        if not taken[assembly] then
+            taken[assembly] = true
+            table.insert(controlledBalls, claimPart(entry.part))
+        end
+    end
+
+    ballsActive = true
+
+    local myFolder = ballsFolder
+    local function running()
+        return ballsActive and ballsFolder == myFolder
+    end
+
+    task.spawn(function()
+        while running() do
+            for _, entry in ipairs(collectForModels()) do
+                if not running() then return end
+                if #controlledBalls >= MAX_CONTROLLED_BALLS then break end
+                local assembly = entry.part.AssemblyRootPart or entry.part
+                if not taken[assembly] then
+                    taken[assembly] = true
+                    table.insert(controlledBalls, claimPart(entry.part))
+                end
+            end
+            task.wait(0.5)
+        end
+    end)
+
+    local spin = 0
+    ballsConn = RunService.Heartbeat:Connect(function(dt)
+        if not ballsActive then return end
+
+        pcall(function()
+            sethiddenproperty(LocalPlayer, "SimulationRadius", math.huge)
+            sethiddenproperty(LocalPlayer, "MaxSimulationRadius", math.huge)
+        end)
+
+        local hrp = nil
+        local char = LocalPlayer.Character
+        hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+
+        spin = (spin + dt * BALL_SPEED / math.max(BALL_DISTANCE, 0.1)) % (math.pi * 2)
+
+        local function move(item, pos, look)
+            local part = item.part
+            if not (part and part.Parent and item.anchor and item.anchor.Parent) then return end
+            if os.clock() - item.born < PULL_TIME then
+                local me = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                if me then pos = me.Position + Vector3.new(0, 6, 0) end
+            end
+            item.anchor.CFrame = CFrame.new(pos)
+            pcall(function()
+                item.mover.Position = pos
+                part.Velocity = Vector3.new(14.46262424, 14.46262424, 14.46262424)
+                if look then
+                    item.gyro.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+                    item.gyro.CFrame = look * item.turn
+                else
+                    item.gyro.MaxTorque = Vector3.zero
+                    part.AssemblyAngularVelocity = Vector3.zero
+                end
+            end)
+        end
+
+        Model.draw(controlledBalls, move, hrp, spin)
+    end)
+
+    return true
+end
+
+-- ==================== GUI ====================
+for _, old in ipairs(CoreGui:GetChildren()) do
+    if old.Name == "ThreeBallsGUI" then
+        old:Destroy()
+    end
+end
+
+local ballsGui = Instance.new("ScreenGui")
+ballsGui.Name = "ThreeBallsGUI"
+ballsGui.ResetOnSpawn = false
+ballsGui.Parent = CoreGui
+
+do
+    local window = Instance.new("Frame")
+    window.Size = UDim2.new(0, 170, 0, 148)
+    window.Position = UDim2.new(0.5, -290, 0.65, 0)
+    window.Active = true
+    window.Draggable = true
+    window.Parent = ballsGui
+    styleElement(window)
+
+    local function button(text, x, y, w, action)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(0, w, 0, 24)
+        b.Position = UDim2.new(0, x, 0, y)
+        b.Text = text
+        b.Parent = window
+        styleButton(b)
+        b.Activated:Connect(action)
+        return b
+    end
+
+    local onBtn, modelName, cycleName
+    local function update()
+        modelName.Text = Model.names[Model.index]
+        cycleName.Text = "cycle " .. Model.cycle
+        if distanceBox then
+            distanceBox.Text = tostring(Model.index == 2 and Model.gap or BALL_DISTANCE)
+        end
+        if speedBox then
+            speedBox.Text = tostring(BALL_SPIN)
+        end
+        onBtn.Text = ballsActive and "Model: on" or "Model: off"
+    end
+
+    local function step(dModel, dCycle)
+        if dModel ~= 0 then
+            Model.index = math.clamp(Model.index + dModel, 1, #Model.names)
+            Model.cycle = 1
+        end
+        Model.cycle = math.clamp(Model.cycle + dCycle, 1, Model.cycles[Model.index])
+        update()
+    end
+
+    onBtn = button("", 6, 6, 158, function()
+        if ballsActive then releaseBalls() else startBalls() end
+        update()
+    end)
+    button("<", 6, 34, 28, function() step(-1, 0) end)
+    modelName = button("", 38, 34, 94, function() end)
+    button(">", 136, 34, 28, function() step(1, 0) end)
+    button("<", 6, 62, 28, function() step(0, -1) end)
+    cycleName = button("", 38, 62, 94, function() end)
+    button(">", 136, 62, 28, function() step(0, 1) end)
+
+    distanceBox = Instance.new("TextBox")
+    distanceBox.Size = UDim2.new(0, 94, 0, 24)
+    distanceBox.Position = UDim2.new(0, 38, 0, 90)
+    distanceBox.BackgroundColor3 = Color3.fromRGB(25, 10, 40)
+    distanceBox.BorderSizePixel = 0
+    distanceBox.Text = tostring(BALL_DISTANCE)
+    distanceBox.TextColor3 = WHITE
+    distanceBox.PlaceholderText = "distance"
+    distanceBox.TextSize = 11
+    distanceBox.Font = Enum.Font.Gotham
+    distanceBox.ClearTextOnFocus = false
+    distanceBox.Parent = window
+    Instance.new("UICorner", distanceBox).CornerRadius = UDim.new(0, 0)
+    Instance.new("UIStroke", distanceBox).Color = WHITE
+
+    speedBox = Instance.new("TextBox")
+    speedBox.Size = UDim2.new(0, 94, 0, 24)
+    speedBox.Position = UDim2.new(0, 38, 0, 118)
+    speedBox.BackgroundColor3 = Color3.fromRGB(25, 10, 40)
+    speedBox.BorderSizePixel = 0
+    speedBox.Text = tostring(BALL_SPIN)
+    speedBox.TextColor3 = WHITE
+    speedBox.PlaceholderText = "speed"
+    speedBox.TextSize = 11
+    speedBox.Font = Enum.Font.Gotham
+    speedBox.ClearTextOnFocus = false
+    speedBox.Parent = window
+    Instance.new("UICorner", speedBox).CornerRadius = UDim.new(0, 0)
+    Instance.new("UIStroke", speedBox).Color = WHITE
+
+    local distLabel = Instance.new("TextLabel")
+    distLabel.Size = UDim2.new(0, 30, 0, 24)
+    distLabel.Position = UDim2.new(0, 6, 0, 90)
+    distLabel.BackgroundTransparency = 1
+    distLabel.Text = "Dist"
+    distLabel.TextColor3 = WHITE
+    distLabel.TextSize = 11
+    distLabel.Font = Enum.Font.Gotham
+    distLabel.Parent = window
+
+    local speedLabel = Instance.new("TextLabel")
+    speedLabel.Size = UDim2.new(0, 30, 0, 24)
+    speedLabel.Position = UDim2.new(0, 6, 0, 118)
+    speedLabel.BackgroundTransparency = 1
+    speedLabel.Text = "Speed"
+    speedLabel.TextColor3 = WHITE
+    speedLabel.TextSize = 11
+    speedLabel.Font = Enum.Font.Gotham
+    speedLabel.Parent = window
+
+    local function applyDistance()
+        local num = tonumber(distanceBox.Text)
+        if num and num == num and num ~= math.huge and num ~= -math.huge then
+            if Model.index == 2 then
+                Model.gap = math.clamp(num, 1, 1000)
+            else
+                BALL_DISTANCE = math.clamp(num, 1, 1000)
+            end
+            distanceBox.Text = tostring(Model.index == 2 and Model.gap or BALL_DISTANCE)
+        end
+    end
+
+    local function applySpeed()
+        local num = tonumber(speedBox.Text)
+        if num and num == num and num ~= math.huge and num ~= -math.huge then
+            BALL_SPIN = math.max(0, math.min(num, 1000000))
+            BALL_SPEED = BALL_SPIN * 15
+            speedBox.Text = tostring(BALL_SPIN)
+        end
+    end
+
+    distanceBox.FocusLost:Connect(applyDistance)
+    speedBox.FocusLost:Connect(applySpeed)
+
+    update()
+end
