@@ -1,11 +1,3 @@
--- ============================================================
--- ANIMS MODEL BRING (модели — отдельная система)
--- Magic / Galax / Pattern
--- Кнопки: − (скрыть GUI) и X (удалить GUI) — справа сверху
--- Исправлен конфликт с Bring
--- Приветствие — уведомление снизу справа
--- ============================================================
-
 local CoreGui = game:GetService("CoreGui")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
