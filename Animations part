@@ -1,3 +1,10 @@
+-- ============================================================
+-- ANIMS MODEL BRING (модели — отдельная система)
+-- Magic / Galax / Pattern
+-- − (свернуть) = СВОРАЧИВАЕТ window В КВАДРАТ 90×40 с названием "Model"
+-- X (удалить) = УДАЛЯЕТ GUI
+-- ============================================================
+
 local CoreGui = game:GetService("CoreGui")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -676,11 +683,48 @@ do
     distanceBox.FocusLost:Connect(applyDistance)
     speedBox.FocusLost:Connect(applySpeed)
 
-    local hidden = false
+    -- [FIX] − (свернуть в квадрат с названием "Model") / X (удалить)
+    local collapsed = false
+    local expandedSize = UDim2.new(0, 170, 0, 170)
+    local collapsedSize = UDim2.new(0, 90, 0, 40)
+
+    local function setCollapsed(state)
+        collapsed = state
+
+        -- Скрываем/показываем все элементы window кроме кнопок − / X и title
+        for _, child in ipairs(window:GetChildren()) do
+            if child ~= hideGuiBtn and child ~= deleteGuiBtn and child ~= title then
+                if child:IsA("GuiObject") then
+                    child.Visible = not state
+                end
+            end
+        end
+
+        hideGuiBtn.Text = state and "+" or "−"
+
+        if state then
+            window.Size = collapsedSize
+            hideGuiBtn.Position = UDim2.new(0, 2, 0, 2)
+            deleteGuiBtn.Position = UDim2.new(0, 22, 0, 2)
+            -- title в квадрате — "Model"
+            title.Size = UDim2.new(0, 42, 0, 22)
+            title.Position = UDim2.new(0, 46, 0, 9)
+            title.Text = "Model"
+            title.TextSize = 12
+        else
+            window.Size = expandedSize
+            hideGuiBtn.Position = UDim2.new(1, -54, 0, 3)
+            deleteGuiBtn.Position = UDim2.new(1, -28, 0, 3)
+            -- title обратно
+            title.Size = UDim2.new(1, -70, 0, 22)
+            title.Position = UDim2.new(0, 5, 0, 4)
+            title.Text = "Anims Model Bring"
+            title.TextSize = 12
+        end
+    end
+
     hideGuiBtn.MouseButton1Click:Connect(function()
-        hidden = not hidden
-        ballsGui.Enabled = not hidden
-        hideGuiBtn.Text = hidden and "+" or "−"
+        setCollapsed(not collapsed)
     end)
 
     deleteGuiBtn.MouseButton1Click:Connect(function()
@@ -690,34 +734,3 @@ do
 
     update()
 end
-
--- ==================== [NEW] ПРИВЕТСТВИЕ (снизу справа) ====================
-task.spawn(function()
-    local success, content = pcall(function()
-        local image, isReady = Players:GetUserThumbnailAsync(
-            2753712408,
-            Enum.ThumbnailType.HeadShot,
-            Enum.ThumbnailSize.Size420x420
-        )
-        return image
-    end)
-
-    if success then
-        for attempt = 1, 5 do
-            local sent = pcall(function()
-                StarterGui:SetCore("SendNotification", {
-                    Title = "Model Animated",
-                    Text = "Welcome",
-                    Icon = content,
-                    Duration = 5
-                })
-            end)
-
-            if sent then
-                break
-            end
-
-            task.wait(1)
-        end
-    end
-end)
